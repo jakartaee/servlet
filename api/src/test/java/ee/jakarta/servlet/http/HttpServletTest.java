@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -274,5 +275,80 @@ public class HttpServletTest {
 
         // Check output makes it to container (which should then consume it)
         assertThat(actual, is("Hello World"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("lastModifiedTest")
+    public void testGetLastModified(long lastModified, long ifModifiedSince, int expectedStatus, boolean expectedDoGetCalled)
+            throws ServletException, IOException {
+        AtomicBoolean doGetCalled = new AtomicBoolean(false);
+        HttpServlet servlet = new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected long getLastModified(HttpServletRequest req) {
+                return lastModified;
+            }
+
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+                doGetCalled.set(true);
+                response.setStatus(HttpServletResponse.SC_OK);
+            }
+        };
+
+        ServletConfig servletConfig = new MockServletConfig();
+        servlet.init(servletConfig);
+
+        MockHttpServletRequest request = new MockHttpServletRequest(servletConfig.getServletContext()) {
+            @Override
+            public String getMethod() {
+                return "GET";
+            }
+
+            @Override
+            public long getDateHeader(String name) {
+                if ("If-Modified-Since".equalsIgnoreCase(name)) {
+                    return ifModifiedSince;
+                }
+                return super.getDateHeader(name);
+            }
+        };
+
+        AtomicInteger status = new AtomicInteger(HttpServletResponse.SC_OK);
+        MockHttpServletResponse response = new MockHttpServletResponse() {
+            @Override
+            public void setStatus(int sc) {
+                status.set(sc);
+            }
+
+            @Override
+            public int getStatus() {
+                return status.get();
+            }
+        };
+
+        servlet.service(request, response);
+
+        assertThat(status.get(), is(expectedStatus));
+        assertThat(doGetCalled.get(), is(expectedDoGetCalled));
+    }
+
+    private static Stream<Arguments> lastModifiedTest() {
+        return Stream.of(
+                // Exact second match with non-zero milliseconds in getLastModified
+                Arguments.of(1750746812123L, 1750746812000L, HttpServletResponse.SC_NOT_MODIFIED, false),
+                // Exact second match with zero milliseconds
+                Arguments.of(1750746812000L, 1750746812000L, HttpServletResponse.SC_NOT_MODIFIED, false),
+                // Sub-second getLastModified (< 1000ms) with If-Modified-Since == 0
+                Arguments.of(500L, 0L, HttpServletResponse.SC_NOT_MODIFIED, false),
+                // If-Modified-Since 1 second earlier
+                Arguments.of(1750746812123L, 1750746811000L, HttpServletResponse.SC_OK, true),
+                // Missing If-Modified-Since (-1)
+                Arguments.of(1750746812123L, -1L, HttpServletResponse.SC_OK, true),
+                // Missing If-Modified-Since (-1) with sub-second getLastModified
+                Arguments.of(500L, -1L, HttpServletResponse.SC_OK, true),
+                // Unknown lastModified (-1)
+                Arguments.of(-1L, 1750746812000L, HttpServletResponse.SC_OK, true));
     }
 }
