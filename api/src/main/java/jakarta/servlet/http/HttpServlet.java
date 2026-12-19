@@ -713,7 +713,7 @@ public abstract class HttpServlet extends GenericServlet {
                     // RFC 9110, 13.1.3 - Invalid If-Modified-Since must be ignored
                     ifModifiedSince = -1;
                 }
-                if (ifModifiedSince < lastModified) {
+                if (ifModifiedSince < (lastModified / 1000 * 1000)) {
                     // If the servlet mod time is later, call doGet()
                     // Round down to the nearest second for a proper compare
                     // A ifModifiedSince of -1 will always be less
